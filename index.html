@@ -37,6 +37,7 @@ h1{font:600 64px/0.9 var(--cond);letter-spacing:-0.01em;margin:0}
 .phases{margin:12px 0 24px;padding-left:20px}
 .phases li+li{margin-top:4px}
 .go{display:block;width:100%;padding:16px;border-radius:12px;background:var(--accent);color:var(--on-accent);font:600 26px var(--cond)}
+.go.alt{margin-top:10px;background:none;color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent)}
 .note{margin:12px 0 0;font-size:14px;color:var(--muted)}
 .warn{margin:16px 0 0;padding:12px 14px;border-radius:10px;background:var(--accent-soft);font-size:15px}
 .run{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--rbg);color:var(--rink);padding:calc(12px + env(safe-area-inset-top,0px)) 18px calc(14px + env(safe-area-inset-bottom,0px));overflow:hidden}
@@ -57,6 +58,9 @@ h1{font:600 64px/0.9 var(--cond);letter-spacing:-0.01em;margin:0}
 .pace small{font:500 0.2em var(--body);margin-left:6px;opacity:.75}
 .pstate{font:600 clamp(26px,8vw,38px)/1.1 var(--cond)}
 .rnext{margin:12px 0 0;font-size:16px;color:var(--rmuted)}
+.nrow{display:flex;align-items:center;gap:12px;margin-top:10px}.nrow .rnext{flex:1;margin:0}
+.skip{flex:none;min-height:44px;padding:8px 14px;border-radius:10px;background:rgba(228,236,232,.12);font-size:16px;font-weight:600}
+.skip:focus-visible{outline-color:var(--ok)}
 .ctrls{display:flex;gap:12px;margin-top:12px}
 .ctrls button{flex:1;min-height:52px;border-radius:12px;box-shadow:inset 0 0 0 1.5px rgba(228,236,232,.5);font-size:17px;font-weight:600}
 .ctrls button:focus-visible{outline-color:var(--ok)}
@@ -81,7 +85,8 @@ h1{font:600 64px/0.9 var(--cond);letter-spacing:-0.01em;margin:0}
   <p class="desc" id="desc"></p>
   <ul class="phases" id="plist"></ul>
   <button class="go" id="start">Starten</button>
-  <p class="note">Lass das Display an, sonst stoppen GPS und Piepen. Beim ersten Start fragt Safari nach deinem Standort. Piept nichts, ist das Handy wahrscheinlich auf lautlos.</p>
+  <button class="go alt" id="startx">Ohne Einlaufen starten</button>
+  <p class="note">„Ohne Einlaufen“ springt direkt ins erste Intervall, während des Laufs bringt dich „Überspringen“ in die nächste Phase. Lass das Display an, sonst stoppen GPS und Piepen. Beim ersten Start fragt Safari nach deinem Standort. Piept nichts, ist das Handy wahrscheinlich auf lautlos.</p>
   <p class="warn" id="insec" hidden>GPS geht nur, wenn die Seite über eine https-Adresse geöffnet ist. Der Timer läuft trotzdem, nur ohne Pace.</p>
 </main>
 
@@ -96,7 +101,7 @@ h1{font:600 64px/0.9 var(--cond);letter-spacing:-0.01em;margin:0}
     <div class="pstate" id="pstate"></div>
     <div class="ptgt" id="ptgt"></div>
   </div>
-  <p class="rnext" id="rnext"></p>
+  <div class="nrow"><p class="rnext" id="rnext"></p><button class="skip" id="skip">Überspringen</button></div>
   <div class="ctrls"><button id="pause">Pause</button><button id="end">Beenden</button></div>
 </section>
 
@@ -182,19 +187,19 @@ function speedNow(){
 }
 
 /* Ablauf */
-const R={on:false,p:null,t0:0,pz:0,pzTot:0,idx:-1,phAt:0,dist:0,st:[],maxFast:0,lastTick:-1,tid:null};
+const R={on:false,p:null,t0:0,s0:0,pz:0,pzTot:0,idx:-1,phAt:0,dist:0,st:[],maxFast:0,lastTick:-1,tid:null};
 const el=()=>((R.pz||Date.now())-R.t0-R.pzTot)/1000;
 function at(e){let a=0;const ph=R.p.ph;for(let i=0;i<ph.length;i++){if(e<a+ph[i].s)return{i,rem:a+ph[i].s-e,a};a+=ph[i].s}return null}
 function count(d,dt){if(!R.on||R.pz)return;R.dist+=d;const ph=R.p.ph[R.idx];if(ph&&ph.fast){const s=R.st[ph.fast-1];s.d+=d;s.t+=dt}}
 
-function start(){
+function start(skipWarm){
   ensureAudio();
-  R.p=P[pid];R.on=true;R.t0=Date.now();R.pz=0;R.pzTot=0;R.idx=-1;R.dist=0;R.maxFast=0;R.lastTick=-1;
-  R.st=R.p.ph.filter(x=>x.fast).map(()=>({d:0,t:0}));
+  R.p=P[pid];R.on=true;R.s0=Date.now();R.t0=R.s0-(skipWarm?R.p.ph[0].s*1000:0);R.pz=0;R.pzTot=0;R.idx=-1;R.dist=0;R.maxFast=0;R.lastTick=-1;
+  R.st=R.p.ph.filter(x=>x.fast).map(()=>({d:0,t:0,skip:false}));
   gpsStart();getWake();
   $("setup").hidden=true;$("done").hidden=true;$("run").hidden=false;
   $("rprog").textContent=R.p.n;$("run").classList.remove("paused");$("pause").textContent="Pause";
-  clearInterval(R.tid);R.tid=setInterval(tick,250);tick();beep("easy");
+  clearInterval(R.tid);R.tid=setInterval(tick,250);tick();beep(skipWarm?"fast":"easy");
 }
 function tick(){
   if(!R.on)return;
@@ -236,19 +241,28 @@ function draw(a,rs){
 }
 function finish(complete){
   if(!R.on)return;
-  const dur=complete?R.p.ph.reduce((a,x)=>a+x.s,0):el();
+  const now=Date.now(),dur=(now-R.s0-R.pzTot-(R.pz?now-R.pz:0))/1000;
   R.on=false;clearInterval(R.tid);R.tid=null;gpsStop();relWake();
   if(complete){beep("end");buzz()}
   $("sum").textContent=(R.dist>=50?(R.dist/1000).toFixed(2).replace(".",",")+" km in ":"")+fmt(dur)+" Min"+(complete?"":", vorzeitig beendet");
   const fasts=R.p.ph.filter(x=>x.fast);
   $("ilist").innerHTML=R.st.map((s,i)=>{
     const ph=fasts[i],p=s.t>=ph.s*0.5&&s.d>=20?s.t/s.d*1000:null;
-    const st=i+1>R.maxFast?"nicht gelaufen":!p?"zu wenig GPS":p>R.p.hi?"langsamer als Ziel":p<R.p.lo?"schneller als Ziel":"im Ziel";
+    const st=s.skip?"übersprungen":i+1>R.maxFast?"nicht gelaufen":!p?"zu wenig GPS":p>R.p.hi?"langsamer als Ziel":p<R.p.lo?"schneller als Ziel":"im Ziel";
     return `<li><span class="n">${i+1}</span><span class="p">${p?fmt(p):"–:––"}</span><span class="s${st==="im Ziel"?" ok":""}">${st}</span></li>`}).join("");
   $("run").hidden=true;$("done").hidden=false;window.scrollTo(0,0);
 }
 
-$("start").addEventListener("click",start);
+$("start").addEventListener("click",()=>start(false));
+$("startx").addEventListener("click",()=>start(true));
+$("skip").addEventListener("click",()=>{
+  ensureAudio();if(!R.on)return;
+  const a=at(el());if(!a)return;
+  const ph=R.p.ph[a.i];
+  if(ph.fast){let ok=true;try{ok=confirm("Dieses Intervall überspringen?")}catch(x){}if(!ok||!R.on)return;const s=R.st[ph.fast-1];if(s.t<ph.s*0.5)s.skip=true}
+  const b=at(el());if(!b||b.i!==a.i)return;
+  R.t0-=b.rem*1000+1;tick();
+});
 $("pause").addEventListener("click",()=>{
   ensureAudio();if(!R.on)return;
   if(R.pz){R.pzTot+=Date.now()-R.pz;R.pz=0;$("pause").textContent="Pause";$("run").classList.remove("paused")}
